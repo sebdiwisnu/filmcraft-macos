@@ -1,0 +1,76 @@
+name: macOS Intel Build & Package
+
+# Builds FilmCraft on macOS Intel (x86_64) using the official packaging script (`packaging/macos/package.sh`),
+# bundling FilmCraft.app and packaging it into FilmCraft.dmg (drag-and-drop installer),
+# and uploading the resulting DMG artifact.
+# Triggered on push to main and workflow_dispatch.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-intel-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-macos-intel:
+    name: FilmCraft macOS Intel (x86_64) DMG
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+      RUST_BACKTRACE: 1
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out craft-fonts
+        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@main
+        with:
+          ref: b076417b5880bd4154bd22f00695b1d28c6bea83
+      - uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
+      - id: rust
+        uses: storytold/craft-common-actions/actions/rust-channel@main
+        with:
+          targets: x86_64-apple-darwin
+      - uses: step-security/dtolnay-rust-toolchain@8dd607977d06adf4ed49b190381e74c17a9dd25f # v1.0.0
+        with:
+          toolchain: ${{ steps.rust.outputs.toolchain }}
+          targets: ${{ steps.rust.outputs.targets }}
+          components: ${{ steps.rust.outputs.components }}
+      - name: Prepare build version and environment
+        run: |
+          set -euo pipefail
+          base="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"].split("-")[0])')"
+          sha="$(git rev-parse HEAD)"
+          date="$(date -u +%Y-%m-%d)"
+          {
+            echo "FILMCRAFT_BUILD_SHA=$sha"
+            echo "FILMCRAFT_BUILD_DATE=$date"
+            echo "VERSION=$base"
+          } >>"$GITHUB_ENV"
+      - name: Build and package macOS Intel DMG
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+          DIST: ${{ runner.temp }}/dist
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+          CRAFT_FONTS_REQUIRED: "1"
+        run: |
+          bash packaging/macos/package.sh --arch x86_64
+      - name: Upload FilmCraft DMG artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: filmcraft-macos-x86_64-dmg
+          path: ${{ runner.temp }}/dist/filmcraft-${{ env.VERSION }}-macos-x86_64.dmg
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
